@@ -1,315 +1,237 @@
 # NEBULA — NEural and Behavioral modeling through Unified LAtent dynamics
 
-Reference implementation accompanying the manuscript:
+Official code, pretrained checkpoints, datasets, and figure-reproduction notebooks accompanying:
 
-> D. Nuzzi, M. Mattia, G. Pezzulo. *Generating whole-brain neural activity and behavior through unified latent dynamics.*
+> **Generating whole-brain neural activity and behavior through unified latent dynamics**  
+> Davide Nuzzi\*, Maurizio Mattia, and Giovanni Pezzulo\*  
+> *Institute of Cognitive Sciences and Technologies (CNR), Rome, Italy; Istituto Superiore di Sanità, Rome, Italy*
 
-NEBULA is a probabilistic deep generative framework (a variational state-space model) that jointly
-models whole-brain neural activity and behavior within a single, low-dimensional latent space.
-It consists of three components:
+### Interactive Virtual *C. elegans* Simulation
 
-* an **encoder** `q(z_t | x_{0:t})` that compresses the causal history of high-dimensional neural
-  activity into a continuous low-dimensional latent trajectory;
-* a **stochastic transition module** `p(z_{t+1} | z_t)` that learns state-dependent transition rates
-  governing the forward evolution of the latent state;
-* one or more **decoders** `p(y_t | z_{0:t})` that project the latent trajectory back into the
-  observed data spaces (here: continuous neural activity and discrete behavioral states).
+Explore NEBULA's autonomous neural dynamics and real-time virtual neuron silencing directly in your browser (coupled to the ElegansBot biomechanical simulator):
 
-All components are trained jointly by maximizing an importance-weighted evidence lower bound (IWAE).
-Once trained, the transition module can be decoupled from the data to produce long-horizon
-autonomous rollouts of coupled neural and behavioral dynamics.
+**[https://davidenuzzi.github.io/nebula-worm/](https://davidenuzzi.github.io/nebula-worm/)**
 
 ---
 
-## Repository contents
+## Overview
 
-```
-models/
-  nebula.py            NEBULA model: IWAE objective, training loop (fit), generative rollout (generate)
-  layers.py            Encoders, transition module, decoders, Gaussian layer, residual blocks
-data/
-  dataset.py           NeuralDataset: holds full time-series, builds windowed mini-batches
-  timeseries.py        Timeseries container (continuous / discrete, dtype and shape handling)
-  utils.py             Windowing and device helpers
-  datasets/
-    celegans.py        C. elegans loader + behavior-to-posture (eigenworm/kymogram) reconstruction
-    lorenz.py          Lorenz-system generator (synthetic sanity-check dataset)
-    CElegans/          Demo data: 5 worms from Kato et al. (2015), CSV format
-utils/
-  plotting.py          3D latent-trajectory plotting used in the demo
-example_C_elegans.ipynb  Demo notebook: loads worm 1, trains NEBULA, plots the latent manifold
-requirements.txt
+**NEBULA** (*NEural and Behavioral modeling through Unified LAtent dynamics*) is a probabilistic variational state-space model that jointly discovers a shared low-dimensional latent dynamical manifold underlying whole-brain neural activity and behavior. It consists of three components:
+
+- an **encoder** $q_\phi(z_t \mid x_{0:t})$ that causally filters high-dimensional neural recordings into a continuous low-dimensional latent trajectory;
+- a **stochastic transition module** $p_\theta(z_{t+1} \mid z_t)$ that learns state-dependent transition rates governing forward latent evolution;
+- one or more **recurrent decoders** $p_\theta(y_t \mid z_{0:t})$ projecting latent trajectories back into observed neural activity ($\Delta F/F$) and discrete behavioral states.
+
+All components are trained jointly by maximizing an importance-weighted evidence lower bound (IWAE) with a repulsive regularizer. Once trained, the transition module can be decoupled from empirical inputs to produce long-horizon autonomous rollouts and supports *in-silico* interventions without retraining — including global/localized latent perturbations, goal-directed latent manifold steering (`SteeringField`), and closed-loop virtual silencing of identified neurons and functional ensembles (`run_closed_loop_silencing`).
+
+---
+
+## Repository Structure
+
+```text
+.
+├── nebula/                        # Minimal core NEBULA Python package
+│   ├── layers.py                  # Causal GRU encoder, bounded residual transition, recurrent decoders
+│   ├── model.py                   # NEBULA model (IWAE + repulsion + transition warm-up) & build_nebula()
+│   ├── interventions.py           # Latent manifold steering & closed-loop virtual neuron silencing
+│   ├── data.py                    # NeuralDataset, C. elegans loader, eigenworm kinematics
+│   ├── metrics.py                 # Behavioral, functional-connectivity, and statistical evaluation metrics
+│   └── plotting.py                # Shared publication plotting utilities
+├── checkpoints/                   # Pretrained primary model & steering field weights (state_dict)
+│   ├── nebula_worm1.pt            # Primary 109-neuron, 3D-latent NEBULA checkpoint (1,306,754 params)
+│   ├── steering_ventral_turn.pt   # Steering network promoting ventral turns / suppressing dorsal turns
+│   └── steering_forward_slow.pt   # Steering network promoting forward & slow locomotion
+├── data/
+│   ├── empirical/                 # All 5 wild-type C. elegans recordings (Kato et al., 2015) & eigenworm basis
+│   └── figures/                   # Precomputed datasets required to reproduce every paper figure
+├── notebooks/                     # End-to-end tutorial + one self-contained notebook per main/supplementary figure
+├── pyproject.toml                 # Package metadata and dependencies
+└── LICENSE                        # MIT License
 ```
 
 ---
 
-## System requirements
+## System Requirements
 
-### Operating systems
+### Operating Systems
 
-The code is pure Python and platform-independent. It has been developed and tested on:
+The codebase is pure Python and platform-independent. It has been developed and tested on:
 
-* **Ubuntu 22.04.4 LTS** (kernel 5.15.0), NVIDIA driver 535.309.01.
+- **Ubuntu 22.04.4 LTS** (Linux)
 
-It is expected to run on any Linux distribution, macOS, or Windows for which the listed PyTorch
-version is available. Only Ubuntu 22.04 has been explicitly tested.
+It is expected to run on any Linux distribution, macOS, or Windows environment supporting Python ≥ 3.10 and PyTorch ≥ 2.1.
 
-### Software dependencies
+### Software Dependencies
 
-| Software | Tested version | Notes |
+Core dependencies are declared in [`pyproject.toml`](pyproject.toml). The exact versions tested for full execution of all 17 notebooks are:
+
+| Package | Tested Version | Purpose |
 |---|---|---|
-| Python | 3.10.12 | ≥ 3.9 expected to work (the code uses `X \| Y` type syntax at runtime) |
-| PyTorch | 2.5.1+cu121 | core dependency; CUDA build 12.1 |
-| NumPy | 2.2.6 | |
-| Matplotlib | 3.10.9 | plotting only |
-| tqdm | 4.68.1 | training progress bar |
-| ipykernel / Jupyter | 8.9.0 (jupyter_client), 7.2.0 (ipykernel) | to run the demo notebook |
-| SciPy | ≥ 1.10 | required **only** by `data/datasets/celegans.py` (posture reconstruction) and `data/datasets/lorenz.py`; not needed for the demo notebook |
+| Python | 3.10.12 | Runtime (requires ≥ 3.10) |
+| PyTorch | 2.8.0+cu128 | Model definition, training, rollouts, and interventions |
+| NumPy | 2.2.6 | Array processing and packaged `.npz` datasets |
+| SciPy | 1.15.3 | KDE, interpolation, exact Wilcoxon & statistical tests |
+| scikit-learn | 1.7.2 | PCA and balanced accuracy |
+| pandas | 2.3.3 | Summary tables (Figure 6, Table S1) |
+| Matplotlib | 3.10.6 | All 2D and 3D figure panels |
+| tqdm | 4.67.1 | Training progress bar |
+| jupyter_client / ipykernel | 8.6.3 / 6.30.1 | Interactive notebook execution (`pip install -e ".[notebooks]"`) |
 
-No other non-standard software is required. Exact versions are pinned in `requirements.txt`.
+No non-standard software or compilation steps are required.
 
 ### Hardware
 
-No non-standard hardware is required.
-
-* **Recommended:** any CUDA-capable NVIDIA GPU. Tested on an **NVIDIA RTX A6000 (48 GB)**.
-  The demo configuration (`batch_size=256`, `window_len=128`, `K_samples=5`) has a measured peak
-  allocation of **≈13 GB of GPU memory**. On smaller GPUs, reduce `batch_size` and/or `K_samples`:
-  memory scales approximately linearly with their product (e.g. `batch_size=64` peaks at ≈3.3 GB).
-* **CPU-only execution is supported** (set `device = 'cpu'` in the notebook) but is roughly
-  20× slower — see run times below.
-* Disk: ≈120 MB for the bundled dataset and code, plus ≈3 GB for the PyTorch installation.
+- **Demo & figure-reproduction notebooks**: Run smoothly on a **standard CPU-only desktop/laptop** (all 17 notebooks execute in ~10–30 s each, < 5 minutes total).
+- **Full training from scratch** (`batch_size=256`, `window_len=128`, `K_samples=5`): A CUDA-capable GPU is recommended (tested on an NVIDIA RTX A6000; peak GPU memory ≈ 13 GB; scales roughly linearly with `batch_size × K_samples` for smaller GPUs). CPU-only training is supported (`device="cpu"`).
+- **Disk space**: ≈ 100 MB for the repository (code, checkpoints, empirical data, and precomputed figure datasets), plus the Python/PyTorch environment.
 
 ---
 
-## Installation guide
+## Installation Guide
 
 ```bash
-git clone <repository-url> NEBULA
+git clone https://github.com/DavideNuzzi/NEBULA.git
 cd NEBULA
 
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 
-# 1) PyTorch — pick the build matching your CUDA driver (CUDA 12.1 used here).
-#    For a CPU-only machine, drop the --index-url line.
-pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121
-
-# 2) Remaining dependencies
-pip install -r requirements.txt
+# Optional: install a CUDA-matched PyTorch build first from https://pytorch.org/get-started/locally/
+pip install -e ".[notebooks]"
 ```
 
 Verify the installation:
 
 ```bash
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-# expected (GPU machine): 2.5.1+cu121 True
+python -c "import torch, nebula; print('PyTorch:', torch.__version__, 'CUDA:', torch.cuda.is_available())"
 ```
 
-No compilation or build step is needed; the package is used directly from the repository root
-(all imports are relative to it, e.g. `from models.nebula import NEBULA`).
-
-**Typical install time on a normal desktop computer: ≈2–3 minutes** (measured: 2 min 15 s on a
-100 Mbit/s connection). The time is dominated by downloading the ≈2.5 GB CUDA-enabled PyTorch
-wheel and may reach ≈10 minutes on a slower connection. The CPU-only PyTorch wheel (≈200 MB)
-installs in well under a minute.
+**Typical install time on a normal desktop computer**: ≈ 1–3 minutes (dominated by downloading the PyTorch wheel; CPU-only wheels typically install in under 1 minute).
 
 ---
 
 ## Demo
 
-### Data
+### Running the End-to-End Tutorial
 
-The repository ships with the complete demo dataset in `data/datasets/CElegans/`: whole-brain
-calcium-imaging recordings of five immobilized *C. elegans* from
-[Kato et al., *Cell* **163**, 656–669 (2015)](https://doi.org/10.1016/j.cell.2015.09.034),
-in plain CSV format. The demo uses **worm 1**:
-
-| File | Shape | Content |
-|---|---|---|
-| `original_data_neural.csv` | 3137 × 109 | ΔF/F₀ calcium traces, one column per neuron (used by the demo) |
-| `original_data.csv` | 3137 × 109 | time-derivative version of the same traces |
-| `behavioural_state.csv` | 3137 | per-frame behavioral label: `fwd`, `slow`, `rev1`, `rev2`, `revsus`, `dt`, `vt`, `nostate` |
-| `timestamps.csv` | 3137 | acquisition time of each frame (s) |
-| `fps.csv` | scalar | sampling rate (2.905 Hz for worm 1) |
-| `input.csv`, `output.csv` | 3136 × 5 | one-step-ahead pairs of the first 5 principal components of `original_data.csv` (legacy files, unused by the demo) |
-
-Worm 1 therefore contains 3137 frames of 109 neurons at 2.905 Hz, i.e. an ≈18-minute recording.
-The other four worms (`worm_2` … `worm_5`, 125–135 neurons each) have identical structure and can
-be selected by changing the folder name in the first cells of the notebook.
-
-### Instructions to run
+Launch [`notebooks/00_nebula_tutorial.ipynb`](notebooks/00_nebula_tutorial.ipynb) from the repository root:
 
 ```bash
 source .venv/bin/activate
-jupyter notebook example_C_elegans.ipynb      # or open it in VS Code / JupyterLab
+jupyter notebook notebooks/00_nebula_tutorial.ipynb
 ```
 
-Run the cells in order. The notebook is self-contained and must be launched **from the repository
-root**, since the data path is resolved relative to the working directory. The five cells:
+Running all cells in order demonstrates:
+1. Loading the empirical worm 1 whole-brain recording (`data/empirical/worm_1.npz`, 3,137 frames × 109 neurons at 2.905 Hz ≈ 18 min).
+2. Instantiating NEBULA (1,306,754 parameters) and running a short 20-iteration training smoke test.
+3. Loading the pretrained checkpoint (`checkpoints/nebula_worm1.pt`), encoding the recording onto the 3D cyclic latent manifold, and plotting the learned transition vector field.
+4. Running an autonomous 3,137-step generative rollout and verifying behavioral frequencies and functional connectivity ($r \approx 0.90$ all pairs, $r > 0.99$ across the 15 core command/premotor neurons).
+5. Applying pretrained goal-directed latent steering (`checkpoints/steering_ventral_turn.pt` and `checkpoints/steering_forward_slow.pt`).
+6. Running closed-loop virtual silencing of command interneuron `AVAR`.
 
-1. Imports and device selection — set `device = 'cuda'` or `device = 'cpu'` here.
-2. Loads worm 1 (neural traces + behavioral labels) into a `NeuralDataset`. Both the neural traces
-   and the behavioral labels are registered as decoding targets.
-3. Builds the model: 3-dimensional latent space, 128-unit GRU encoder + residual MLP body,
-   bounded-residual stochastic transition, one recurrent continuous decoder (109 neural channels)
-   and one recurrent discrete decoder (8 behavioral classes).
-4. Trains for 2500 iterations (`batch_size=256`, `window_len=128`, `K_samples=5`, AdamW, lr 3e-4
-   with cosine annealing).
-5. Encodes the full recording and plots the learned latent manifold from two viewpoints.
+### Expected Output & Run Time
 
-### Expected output
-
-Cell 2 prints the dataset summary:
-
-```
-NeuralDataset
-  - Timepoints          : 3137
-  - Device              : cuda
-  - Dataset on device?  : True
-  - Neural timeseries
-	neural (continuous, shape=(3137, 109), multivariate=True)
-  - Target labels timeseries
-	behavior (discrete, shape=(3137, 1), multivariate=False)
-	neural (continuous, shape=(3137, 109), multivariate=True)
-```
-
-Cell 3 prints the parameter count of the model (1,306,754 parameters in total):
-
-```
-Module         Parameters
-------------------------------
-Encoder        507526
-Transition     399751
-Decoders       399477
--neural        347373
--behavior      52104
-------------------------------
-Total          1306754
-```
-
-Cell 4 shows a live progress bar with the total loss and its individual terms (IWAE bound,
-prior, transition, per-target decoding losses, repulsion term). Losses decrease monotonically apart
-from stochastic fluctuation; a converged run ends around `total_loss ≈ 1.1`, `loss_targets_neural ≈ 0.11`,
-`loss_targets_behavior ≈ 0.09`.
-
-Cell 5 produces the main qualitative result: a two-panel 3D scatter/line plot of the encoded latent
-trajectory `mu_latent` (3137 points), colored by the behavioral state decoded at the same time step.
-The expected output is a **structured, continuous manifold organized into distinct cyclic lobes**,
-each associated with one locomotor state. Because training is stochastic, the manifold is recovered up to an arbitrary rotation/reflection of the latent axes and its exact shape varies slightly between runs; the segregation of behavioral states and the cyclic topology are the reproducible features.
-
-### Expected run time for the demo
-
-Measured end-to-end, on the tested workstation (RTX A6000, Intel Xeon Gold 6338):
-
-| Step | GPU (RTX A6000) | CPU only |
-|---|---|---|
-| Data loading + model construction | < 10 s | < 10 s |
-| Training, 2500 iterations (cells 4) | **≈8–9 min** | ≈3 h (≈4.1 s/iteration) |
-| Encoding + plotting (cell 5) | < 5 s | ≈10 s |
-| **Total** | **≈9 minutes** | ≈3 hours |
-
-For a quick smoke test, reduce `iterations` to 100–200 in cell 4 (≈30 s on GPU); the loss curve will
-drop but the latent manifold will not yet be organized.
+- **Tutorial notebook (`00_nebula_tutorial.ipynb`)**: Runs in **≈ 25 seconds** on GPU (≈ 1–2 minutes on CPU), producing 4 multi-panel figures (encoded manifold & vector field, autonomous rollout validation, steered behavioral histograms, and AVAR silencing comparison) with empirical reconstruction $R^2 \approx 0.85$ and behavioral balanced accuracy $\approx 0.999$.
+- **Full training from scratch** (`iterations=2000–2500`, `batch_size=256`, `window_len=128`, `K_samples=5`): **≈ 8–9 minutes** on an NVIDIA RTX A6000 (≈ 2–3 hours on CPU). Because training is stochastic, the manifold is recovered up to an arbitrary rotation/reflection while preserving cyclic topology and behavioral state segregation.
+- **All 16 figure-reproduction notebooks**: **≈ 9–30 seconds each** (≈ 4.5 minutes total for all 17 notebooks).
 
 ---
 
-## Running the software on your own data
+## Reproducing Paper Figures
 
-The demo experiment *is* the full pipeline; applying NEBULA to another dataset requires only
-replacing the input arrays in cells 2–3 of the notebook. Any recording that can be expressed as a
-`(T, C)` matrix of continuous channels, optionally accompanied by per-frame labels, is supported.
+Each main and supplementary figure has its own standalone, pre-executed notebook in `notebooks/` organized with one cell per panel (or tightly coupled panel group). All required precomputed datasets are bundled under `data/figures/`.
 
-**1. Build a dataset.** `NeuralDataset` takes the neural time-series plus a dictionary of decoding
-targets; every target must have the same number of time points `T` as the neural data. Continuous
-targets must be float arrays `(T, D)`, discrete targets integer arrays `(T,)` of class indices.
+### Tutorial
+
+| Notebook | Description |
+|---|---|
+| [`notebooks/00_nebula_tutorial.ipynb`](notebooks/00_nebula_tutorial.ipynb) | End-to-end walkthrough: data loading, training demo, encoding, autonomous generation, simplified validation plots, steering, and closed-loop silencing |
+
+### Main Figures
+
+| Manuscript Figure | Notebook | Precomputed Data / Checkpoints Used |
+|---|---|---|
+| **Figure 1** — Empirical data & virtual kinematics (a–f) | [`fig01_empirical_data_and_kinematics.ipynb`](notebooks/fig01_empirical_data_and_kinematics.ipynb) | `data/empirical/worm_1.npz`, `eigenworms.txt`, `fig1_kinematic_trajectory.npz` |
+| **Figure 2** — NEBULA manifold, vector field, variance & decoded traces (a–e) | [`fig02_nebula_model_and_manifold.ipynb`](notebooks/fig02_nebula_model_and_manifold.ipynb) | `checkpoints/nebula_worm1.pt`, `data/empirical/worm_1.npz`, `figS1_seeds.npz` |
+| **Figure 3** — Generative validation: 30k manifold & raster, frequencies, transitions, dwell times, FC, distributions, ACF & dispersal (a–j) | [`fig03_generative_validation.ipynb`](notebooks/fig03_generative_validation.ipynb) | `fig3_generative_100x3137.npz`, `fig3_long_rollout_30k.npz`, `fig3_worm_snapshots.npz` |
+| **Figure 4** — Robustness to global and localized latent noise (a–d) | [`fig04_noise_robustness.ipynb`](notebooks/fig04_noise_robustness.ipynb) | `fig4_noise_perturbations.npz` |
+| **Figure 5** — Goal-directed latent manifold steering (a–l) | [`fig05_latent_steering.ipynb`](notebooks/fig05_latent_steering.ipynb) | `fig5_steering_manifolds.npz`, `fig5_steering_rollouts.npz`, `fig5_steering_worm_snapshots.npz`, `checkpoints/nebula_worm1.pt` |
+| **Figure 6** — Closed-loop virtual silencing of single neurons & functional ensembles (a–e) | [`fig06_virtual_neuron_silencing.ipynb`](notebooks/fig06_virtual_neuron_silencing.ipynb) | `fig6_silencing_effects.npz`, `fig6_silencing_worms.npz` |
+
+### Supplementary Figures & Table
+
+| Supplementary Item | Notebook | Precomputed Data Used |
+|---|---|---|
+| **Figure S1** — Reproducibility across 20 random seeds (a–c) | [`figS01_random_seeds.ipynb`](notebooks/figS01_random_seeds.ipynb) | `figS1_seeds.npz` |
+| **Figure S2** — Encoding of 19 held-out 10% temporal blocks | [`figS02_heldout_manifolds.ipynb`](notebooks/figS02_heldout_manifolds.ipynb) | `figS2_S3_heldout.npz` |
+| **Figure S3** — Decoding of held-out temporal blocks (a–c) | [`figS03_heldout_decoding.ipynb`](notebooks/figS03_heldout_decoding.ipynb) | `figS2_S3_heldout.npz` |
+| **Figure S4** — Latent dimensionality ablation $D \in \{2,3,5,8,16,32\}$ (a–c) | [`figS04_latent_dimension_ablation.ipynb`](notebooks/figS04_latent_dimension_ablation.ipynb) | `figS4_S5_ablations.npz` |
+| **Figure S5** — Temporal window ablation $T \in \{2,\dots,256\}$ (a–c) | [`figS05_temporal_window_ablation.ipynb`](notebooks/figS05_temporal_window_ablation.ipynb) | `figS4_S5_ablations.npz` |
+| **Figure S6** — Generalization across all 5 individual worms (a–e) | [`figS06_cross_worm_generalization.ipynb`](notebooks/figS06_cross_worm_generalization.ipynb) | `figS6_cross_worm.npz` |
+| **Figure S7 & Table S1** — Comparison across 10 dynamical models (a–c, Table S1) | [`figS07_baseline_model_comparison.ipynb`](notebooks/figS07_baseline_model_comparison.ipynb) | `figS7_model_comparison.npz` |
+| **Figure S8** — Dependence on training recording length (a–b) | [`figS08_training_data_length.ipynb`](notebooks/figS08_training_data_length.ipynb) | `figS8_data_length.npz`, `data/empirical/worm_1.npz` |
+| **Figure S9** — Population-wide & per-neuron temporal autocorrelation (a–b) | [`figS09_temporal_autocorrelation.ipynb`](notebooks/figS09_temporal_autocorrelation.ipynb) | `fig3_generative_100x3137.npz` |
+| **Figure S10** — Long-horizon statistical stationarity over 30,000 timesteps (a–f) | [`figS10_long_rollout_validation.ipynb`](notebooks/figS10_long_rollout_validation.ipynb) | `fig3_long_rollout_30k.npz`, `data/empirical/worm_1.npz` |
+
+---
+
+## Instructions for Use (Your Own Data)
+
+NEBULA applies directly to any continuous multivariate neural recording `(T, C)`, optionally paired with per-frame discrete behavioral labels `(T,)` (or any additional continuous/discrete target modalities):
 
 ```python
 import torch
-from data.dataset import NeuralDataset
+from nebula import NeuralDataset, build_nebula, SteeringField, generate_steered, run_closed_loop_silencing
 
-neural = torch.as_tensor(my_traces, dtype=torch.float32)      # (T, C)
-labels = torch.as_tensor(my_labels, dtype=torch.long)         # (T,) class indices
-
+# 1. Build a dataset from your own arrays (or use load_celegans(worm=1))
+neural = torch.as_tensor(my_traces, dtype=torch.float32)  # (T, C)
+labels = torch.as_tensor(my_labels, dtype=torch.long)     # (T,) class indices
 dataset = NeuralDataset(
     neural=neural,
-    target_labels={'behavior': labels, 'neural': neural},     # reconstruct both modalities
-    device='cuda',                                            # or 'cpu'
+    target_labels={"behavior": labels, "neural": neural},
+    device="cuda",  # or "cpu"
 )
+
+# 2. Instantiate and train NEBULA
+model = build_nebula(num_neurons=neural.shape[1], num_classes=int(labels.max()) + 1, latent_dim=3, device="cuda")
+history = model.fit(dataset, iterations=2000, batch_size=256, window_len=128, K_samples=5, transition_warmup=500)
+model.save("nebula_custom.pt")
+
+# 3. Encode the recording and synthesize autonomous rollouts
+z_enc, mu_enc, logvar_enc = model.encode(dataset.neural.data)
+torch.manual_seed(0)
+rollout = model.generate(x0=dataset.neural.data[0], num_steps=5000)
+gen_neural = rollout["target_preds"]["neural"]               # (5001, C)
+gen_behavior = rollout["target_preds"]["behavior"].argmax(-1) # (5001,)
 ```
 
-Data should be on a comparable scale across channels (the bundled ΔF/F₀ traces are already
-normalized); `data/datasets/celegans.py` exposes a `standardize=True` option that z-scores each
-channel, which is a reasonable default for raw recordings.
-
-**2. Build the model.** Copy cell 3 and adjust `features_num` (number of input channels),
-`num_classes` (number of discrete behavioral classes, if any), `latent_dim` and `hidden_dim`.
-`latent_dim=3` was sufficient for *C. elegans* and has the advantage of being directly plottable;
-richer repertoires may require a larger latent space. Decoders are supplied as a dictionary, so any
-number of simultaneous modalities can be decoded from the same latent state — add a
-`RecurrentContinuousDecoder` per additional continuous modality, or a `RecurrentDiscreteDecoder`
-per additional categorical one.
-
-**3. Train.**
-
-```python
-history = model.fit(dataset, iterations=2500, batch_size=256,
-                    window_len=128, K_samples=5, optimizer=optimizer)
-```
-
-`window_len` sets the length of the temporal windows over which the transition prior is unrolled and
-should cover at least one characteristic cycle of the dynamics (128 frames ≈ 44 s at 2.9 Hz);
-`K_samples` is the number of importance samples of the IWAE bound. Both increase GPU memory
-roughly linearly. `fit` returns the per-iteration history of every loss term for diagnostics, and
-`model.save(path)` / `model.load(path)` persist the trained weights.
-
-**4. Encode and generate.** Encoding maps data onto the learned manifold; `generate` runs the
-autonomous rollout used for all generative results in the manuscript:
-
-```python
-# Encode the full recording onto the latent manifold
-z, mu, logvar = model.encoder(dataset.neural.data.unsqueeze(0).unsqueeze(0))
-
-# Autonomous rollout seeded by the first empirical sample
-out = model.generate(num_steps=30000, x0=dataset.neural.data[0])
-z_traj   = out['z_sequence']                        # (num_steps+1, latent_dim)
-neural   = out['target_preds']['neural']            # (num_steps+1, C)
-behavior = out['target_preds']['behavior'].argmax(-1)   # (num_steps+1,)
-```
-
-A 30,000-step rollout (≈168 min of simulated activity at the recording's sampling rate) takes well
-under a minute on GPU. The returned `mu_sequence` and `logvar_sequence` give the mean and
-log-variance of the transition rates along the trajectory, from which the vector field and the
-state-dependent uncertainty maps of the manuscript are computed.
-
-The behavior-to-posture reconstruction used to turn decoded behavioral states into body kinematics
-is provided in `data/datasets/celegans.py` (`behavior_to_kymogram`, `reconstruct_angles`,
-`compute_segment_positions`, `position_to_kymogram`). It maps a sequence of behavioral labels onto
-eigenworm amplitudes and then onto a 25-segment curvature kymogram. Conversion of these kymograms
-into absolute 2D spatial trajectories is performed with the external
-[ElegansBot](https://github.com/tha-kim/ElegansBot) biomechanical simulator
-(Chung et al., 2024), which is not redistributed here.
+For *C. elegans* kinematic visualization, eigenworm posture reconstruction (`behavior_to_kymogram`, `reconstruct_angles`, `compute_segment_positions`) is provided in [`nebula/data.py`](nebula/data.py). Conversion of curvature kymograms into 2D spatial trajectories uses the external [ElegansBot](https://github.com/tha-kim/ElegansBot) biomechanical simulator (Chung et al., 2024), which is not redistributed here.
 
 ---
 
-## Data availability
+## Data Availability
 
-The whole-brain imaging data bundled in `data/datasets/CElegans/` are derived from the publicly
-available recordings of Kato et al., *Cell* **163**, 656–669 (2015), reformatted as CSV. Please cite
-the original study when using them.
+Empirical whole-brain calcium imaging recordings and fictive locomotor annotations of wild-type immobilized *C. elegans* are from [Kato et al., *Cell* **163**(3):656–669 (2015)](https://doi.org/10.1016/j.cell.2015.09.034), publicly available via the Open Science Framework at [https://osf.io/2395t/](https://osf.io/2395t/) (`WT_NoStim.mat`), and bundled in compressed `.npz` format under `data/empirical/` (all five worms). Eigenworm basis vectors follow Stephens et al. (2008).
+
+---
 
 ## Citation
 
-If you use this code, please cite:
+If you use NEBULA or this repository in your research, please cite:
 
-> D. Nuzzi, M. Mattia, G. Pezzulo. *Generating whole-brain neural activity and behavior through
-> unified latent dynamics.*
+```bibtex
+@article{nuzzi2026nebula,
+  title   = {Generating whole-brain neural activity and behavior through unified latent dynamics},
+  author  = {Nuzzi, Davide and Mattia, Maurizio and Pezzulo, Giovanni},
+  year    = {2026}
+}
+```
 
 ## License
 
-MIT
+This project is released under the [MIT License](LICENSE).
 
 ## Contact
 
-Davide Nuzzi — davide.nuzzi@istc.cnr.it
-Giovanni Pezzulo — giovanni.pezzulo@istc.cnr.it
+- **Davide Nuzzi** — `davide.nuzzi@istc.cnr.it`
+- **Giovanni Pezzulo** — `giovanni.pezzulo@istc.cnr.it`

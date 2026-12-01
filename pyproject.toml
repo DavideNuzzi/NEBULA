@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nebula-dynamics"
+version = "1.0.0"
+description = "NEBULA: Neural and Behavioral modeling through Unified Latent dynamics"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Davide Nuzzi", email = "davide.nuzzi@istc.cnr.it" },
+    { name = "Maurizio Mattia" },
+    { name = "Giovanni Pezzulo", email = "giovanni.pezzulo@istc.cnr.it" },
+]
+keywords = ["neuroscience", "C. elegans", "latent dynamics", "generative model", "whole-brain", "behavior"]
+dependencies = [
+    "torch>=2.1",
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "scikit-learn>=1.3",
+    "pandas>=2.0",
+    "matplotlib>=3.8",
+    "tqdm>=4.65",
+]
+
+[project.optional-dependencies]
+notebooks = [
+    "jupyter>=1.0",
+    "ipykernel>=6.25",
+]
+
+[project.urls]
+Homepage = "https://davidenuzzi.github.io/nebula-worm/"
+Repository = "https://github.com/DavideNuzzi/NEBULA"
+
+[tool.setuptools.packages.find]
+include = ["nebula*"]
